@@ -175,6 +175,12 @@ export async function toMessageMedia(media: MediaInput, opts?: { trustDeclaredTy
  * sentinel `forwardMessage` already returns — which `saveOutgoingMessage` stores as NULL rather than a
  * fabricated id that a later ack could mis-match.
  */
+/** ID pesan dari hasil `sendMessage` wwebjs ('' bila tidak ada, mis. `forward()` yang mengembalikan void). */
+function readSentMessageId(result: unknown): string {
+  const id = (result as { id?: SerializedWid } | undefined)?.id;
+  return id?._serialized ?? id?.$1 ?? '';
+}
+
 export function toMessageResult(msg: Message | undefined): MessageResult {
   if (!msg) {
     throw new Error(
@@ -289,8 +295,10 @@ export class WwebjsMessaging {
     quotedMessageId?: string,
   ): Promise<T> {
     const to = await this.resolveSendId(chatId);
+    // Setiap percobaan kirim dicatat agar echo `message_create`-nya dikenali sebagai kiriman API.
+    const tracked = (target: string) => this.host.ownSends.track(() => send(target), readSentMessageId);
     try {
-      return await send(to);
+      return await tracked(to);
     } catch (err) {
       // A transport-level failure means the page/browser is gone — report it as a death signal.
       // No-op for ordinary send errors; the retry/throw behavior below is unchanged.
@@ -316,7 +324,7 @@ export class WwebjsMessaging {
         freshId: fresh,
       });
       try {
-        return await send(fresh);
+        return await tracked(fresh);
       } catch (retryErr) {
         // Same remap as the first attempt. Re-resolving the RECIPIENT says nothing about the quoted
         // message, so a send that reaches the page on the fresh id and only then fails on the quote

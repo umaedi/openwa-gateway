@@ -62,6 +62,8 @@ export interface MetaStatus {
   errors?: Array<{ code: number; title: string; message?: string }>;
 }
 
+export type MetaWebhookField = 'messages' | 'smb_message_echoes';
+
 export interface MetaWebhookPayload {
   object: 'whatsapp_business_account';
   entry: Array<{
@@ -83,6 +85,8 @@ export interface MetaWebhookPayload {
           from_jid?: string;
         }>;
         messages?: MetaMessage[];
+        /** Pesan yang diketik di aplikasi WhatsApp (format coexistence Meta). */
+        message_echoes?: Array<MetaMessage & { to: string }>;
         statuses?: MetaStatus[];
         session_event?: {
           event: string;
@@ -95,7 +99,7 @@ export interface MetaWebhookPayload {
           };
         };
       };
-      field: 'messages';
+      field: MetaWebhookField;
     }>;
   }>;
 }
@@ -139,6 +143,92 @@ export class MetaWebhookTransformer {
   }
 
   /**
+   * Isi pesan (teks/media/lokasi/kutipan) dalam format Meta. Dipakai bersama oleh pesan masuk
+   * (`messages[]`) dan echo pesan dari aplikasi WhatsApp (`message_echoes[]`) agar keduanya
+   * berbentuk sama.
+   */
+  private static applyContent(
+    metaMsg: MetaMessage,
+    data: Record<string, unknown>,
+    wamid: string,
+    type: string,
+  ): void {
+    if (type === 'text') {
+      metaMsg.text = { body: (data.body as string) || '' };
+    } else if (type === 'image') {
+      const mediaPath = typeof data.mediaPath === 'string' && data.mediaPath ? data.mediaPath : undefined;
+      const mediaLink = (data.mediaUrl as string) || (mediaPath ? `/media/stream/${mediaPath}` : undefined);
+      metaMsg.image = {
+        id: wamid,
+        caption: (data.caption as string) || undefined,
+        mime_type: (data.mimetype as string) || (data.mimeType as string) || 'image/jpeg',
+        media_path: mediaPath,
+        link: mediaLink,
+      };
+    } else if (type === 'video') {
+      const mediaPath = typeof data.mediaPath === 'string' && data.mediaPath ? data.mediaPath : undefined;
+      const mediaLink = (data.mediaUrl as string) || (mediaPath ? `/media/stream/${mediaPath}` : undefined);
+      metaMsg.video = {
+        id: wamid,
+        caption: (data.caption as string) || undefined,
+        mime_type: (data.mimetype as string) || (data.mimeType as string) || 'video/mp4',
+        media_path: mediaPath,
+        link: mediaLink,
+      };
+    } else if (type === 'audio' || type === 'ptt' || type === 'voice') {
+      const mediaPath = typeof data.mediaPath === 'string' && data.mediaPath ? data.mediaPath : undefined;
+      const mediaLink = (data.mediaUrl as string) || (mediaPath ? `/media/stream/${mediaPath}` : undefined);
+      metaMsg.type = 'audio';
+      metaMsg.audio = {
+        id: wamid,
+        mime_type: (data.mimetype as string) || (data.mimeType as string) || 'audio/ogg',
+        voice: type === 'ptt' || type === 'voice',
+        media_path: mediaPath,
+        link: mediaLink,
+      };
+    } else if (type === 'document') {
+      const mediaPath = typeof data.mediaPath === 'string' && data.mediaPath ? data.mediaPath : undefined;
+      const mediaLink = (data.mediaUrl as string) || (mediaPath ? `/media/stream/${mediaPath}` : undefined);
+      metaMsg.document = {
+        id: wamid,
+        filename: (data.filename as string) || 'document',
+        caption: (data.caption as string) || undefined,
+        mime_type: (data.mimetype as string) || (data.mimeType as string) || 'application/octet-stream',
+        media_path: mediaPath,
+        link: mediaLink,
+      };
+    } else if (type === 'location') {
+      metaMsg.location = {
+        latitude: (data.latitude as number) || 0,
+        longitude: (data.longitude as number) || 0,
+        name: (data.name as string) || undefined,
+        address: (data.address as string) || undefined,
+      };
+    } else {
+      metaMsg.text = { body: (data.body as string) || '' };
+    }
+
+    if (data.quotedMsg || data.contextInfo) {
+      const q = (data.quotedMsg || data.contextInfo) as Record<string, unknown>;
+      const qId = (q.id || q.stanzaId) as string | undefined;
+      if (qId) {
+        metaMsg.context = {
+          id: this.toWamid(qId),
+          from: this.cleanWaId(q.participant as string | undefined),
+        };
+      }
+    }
+  }
+
+  /**
+   * Kunci lawan bicara 1:1 dalam payload: nomor hasil resolusi bila ada, selain itu JID tanpa domain.
+   * Satu fungsi untuk `from` pesan masuk dan `to` echo, sehingga kunci percakapan keduanya identik.
+   */
+  static counterpartWaId(jid: string, resolvedNumber?: string | null): string {
+    return resolvedNumber ? this.cleanWaId(resolvedNumber) : this.cleanWaId(jid);
+  }
+
+  /**
    * Transform internal OpenWA message/status event to standard Meta WhatsApp Cloud Webhook format.
    */
   static transform(
@@ -157,6 +247,7 @@ export class MetaWebhookTransformer {
         platform: 'whatsapp_unofficial',
       },
     };
+    let field: MetaWebhookField = 'messages';
 
     if (event === 'message.received') {
       const fromJid = (data.from as string) || (data.author as string) || '';
@@ -166,7 +257,7 @@ export class MetaWebhookTransformer {
         (contactObj.number as string) ||
         (data.phone as string) ||
         '';
-      const from = resolvedNumber ? this.cleanWaId(resolvedNumber) : this.cleanWaId(fromJid);
+      const from = this.counterpartWaId(fromJid, resolvedNumber);
       const pushName = (contactObj.pushName as string) || (contactObj.name as string) || (data.pushName as string) || (data.notifyName as string) || (data.chatName as string) || from;
       const rawId = (data.id as string) || (data.waMessageId as string) || '';
       const wamid = this.toWamid(rawId);
@@ -191,73 +282,26 @@ export class MetaWebhookTransformer {
         from_jid: fromJid,
       };
 
-      if (type === 'text') {
-        metaMsg.text = { body: (data.body as string) || '' };
-      } else if (type === 'image') {
-        const mediaPath = typeof data.mediaPath === 'string' && data.mediaPath ? data.mediaPath : undefined;
-        const mediaLink = (data.mediaUrl as string) || (mediaPath ? `/media/stream/${mediaPath}` : undefined);
-        metaMsg.image = {
-          id: wamid,
-          caption: (data.caption as string) || undefined,
-          mime_type: (data.mimetype as string) || (data.mimeType as string) || 'image/jpeg',
-          media_path: mediaPath,
-          link: mediaLink,
-        };
-      } else if (type === 'video') {
-        const mediaPath = typeof data.mediaPath === 'string' && data.mediaPath ? data.mediaPath : undefined;
-        const mediaLink = (data.mediaUrl as string) || (mediaPath ? `/media/stream/${mediaPath}` : undefined);
-        metaMsg.video = {
-          id: wamid,
-          caption: (data.caption as string) || undefined,
-          mime_type: (data.mimetype as string) || (data.mimeType as string) || 'video/mp4',
-          media_path: mediaPath,
-          link: mediaLink,
-        };
-      } else if (type === 'audio' || type === 'ptt' || type === 'voice') {
-        const mediaPath = typeof data.mediaPath === 'string' && data.mediaPath ? data.mediaPath : undefined;
-        const mediaLink = (data.mediaUrl as string) || (mediaPath ? `/media/stream/${mediaPath}` : undefined);
-        metaMsg.type = 'audio';
-        metaMsg.audio = {
-          id: wamid,
-          mime_type: (data.mimetype as string) || (data.mimeType as string) || 'audio/ogg',
-          voice: type === 'ptt' || type === 'voice',
-          media_path: mediaPath,
-          link: mediaLink,
-        };
-      } else if (type === 'document') {
-        const mediaPath = typeof data.mediaPath === 'string' && data.mediaPath ? data.mediaPath : undefined;
-        const mediaLink = (data.mediaUrl as string) || (mediaPath ? `/media/stream/${mediaPath}` : undefined);
-        metaMsg.document = {
-          id: wamid,
-          filename: (data.filename as string) || 'document',
-          caption: (data.caption as string) || undefined,
-          mime_type: (data.mimetype as string) || (data.mimeType as string) || 'application/octet-stream',
-          media_path: mediaPath,
-          link: mediaLink,
-        };
-      } else if (type === 'location') {
-        metaMsg.location = {
-          latitude: (data.latitude as number) || 0,
-          longitude: (data.longitude as number) || 0,
-          name: (data.name as string) || undefined,
-          address: (data.address as string) || undefined,
-        };
-      } else {
-        metaMsg.text = { body: (data.body as string) || '' };
-      }
-
-      if (data.quotedMsg || data.contextInfo) {
-        const q = (data.quotedMsg || data.contextInfo) as Record<string, unknown>;
-        const qId = (q.id || q.stanzaId) as string | undefined;
-        if (qId) {
-          metaMsg.context = {
-            id: this.toWamid(qId),
-            from: this.cleanWaId(q.participant as string | undefined),
-          };
-        }
-      }
+      this.applyContent(metaMsg, data, wamid, type);
 
       entryChangesValue.messages = [metaMsg];
+    } else if (event === 'message.sent' && data.sendOrigin === 'device') {
+      // Pesan yang diketik petugas di aplikasi WhatsApp: format echo Meta (coexistence
+      // `smb_message_echoes`), sama dengan WA Official, agar backend punya satu jalur.
+      const toJid = (data.to as string) || '';
+      const rawId = (data.id as string) || (data.waMessageId as string) || '';
+      const wamid = this.toWamid(rawId);
+      const type = (data.type as string) || 'text';
+      const echo: MetaMessage & { to: string } = {
+        from: this.cleanWaId((data.from as string) || ''),
+        to: this.counterpartWaId(toJid, data.recipientPhone as string | null | undefined),
+        id: wamid,
+        timestamp: this.toEpochSeconds(data.timestamp as string | number),
+        type,
+      };
+      this.applyContent(echo, data, wamid, type);
+      entryChangesValue.message_echoes = [echo];
+      field = 'smb_message_echoes';
     } else if (event === 'message.ack' || event === 'message.sent' || event === 'message.failed') {
       const rawId = (data.messageId as string) || (data.id as string) || (data.waMessageId as string) || '';
       const wamid = this.toWamid(rawId);
@@ -311,7 +355,7 @@ export class MetaWebhookTransformer {
           changes: [
             {
               value: entryChangesValue,
-              field: 'messages',
+              field,
             },
           ],
         },

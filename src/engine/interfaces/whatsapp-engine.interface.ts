@@ -122,6 +122,12 @@ export interface IncomingMessage {
    * populated for `isLidSender` messages.
    */
   senderPhone?: string | null;
+  /**
+   * Untuk pesan `fromMe`: asal pesan menurut pencatat pengiriman engine. `api` = dikirim lewat API
+   * gateway; `device` = diketik di perangkat tertaut (aplikasi WhatsApp); `unknown` = tidak bisa
+   * dipastikan. Tidak diisi oleh engine yang tidak melacaknya.
+   */
+  sendOrigin?: 'api' | 'device' | 'unknown';
   /** Sender contact info, best-effort from the WhatsApp Web cache. Sync fields only (no network). */
   contact?: MessageContact;
   /** Styling of a text status/story: background as `#RRGGBB`. Only set by engines that expose it. */

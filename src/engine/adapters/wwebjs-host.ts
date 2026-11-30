@@ -2,6 +2,7 @@ import { type Client, type Message } from 'whatsapp-web.js';
 import { type EngineEventCallbacks, type IncomingMessage } from '../interfaces/whatsapp-engine.interface';
 import { type createLogger } from '../../common/services/logger.service';
 import { type WhatsAppWebJsConfig } from './whatsapp-web-js.adapter';
+import { OwnSendTracker } from './own-send-tracker';
 
 /**
  * Shared host surface for the delegates extracted from WhatsAppWebJsAdapter (./wwebjs-groups,
@@ -24,4 +25,6 @@ export interface WwebjsEngineHost {
   getCallbacks(): EngineEventCallbacks;
   /** Own account wid, or undefined while no client exists (late events during teardown). */
   getSelfWid(): string | undefined;
+  /** Pencatat pengiriman API untuk menentukan asal echo `message_create` (lihat own-send-tracker). */
+  readonly ownSends: OwnSendTracker;
 }

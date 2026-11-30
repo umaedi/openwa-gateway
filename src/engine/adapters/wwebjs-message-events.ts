@@ -117,10 +117,18 @@ export function registerWwebjsMessageEvents(client: Client, host: WwebjsEngineHo
 
     void (async () => {
       const incomingMessage = buildIncomingMessageBase(msg);
+      // Asal pesan dari fakta pengiriman API (ID yang dikembalikan engine), bukan jeda waktu.
+      try {
+        incomingMessage.sendOrigin = await host.ownSends.classify(incomingMessage.id);
+      } catch (error) {
+        incomingMessage.sendOrigin = 'unknown';
+        host.logger.warn('Own-send origin classification failed', { msgId: incomingMessage.id, error: String(error) });
+      }
       // Enrich with the media payload through the same capped path the incoming handler uses —
       // the base builder is sync and carries none, so a phone-sent image would otherwise persist
       // and render as a bare 📎 marker even though the media is downloadable right here.
-      if (msg.hasMedia) {
+      // Media hanya diunduh untuk pesan dari perangkat: kiriman API medianya sudah ada di pengirim.
+      if (msg.hasMedia && incomingMessage.sendOrigin === 'device') {
         try {
           incomingMessage.media = await host.capInboundMediaFor(msg);
         } catch (error) {

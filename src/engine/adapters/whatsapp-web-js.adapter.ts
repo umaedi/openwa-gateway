@@ -68,6 +68,7 @@ import {
   withInboundDownloadTimeout,
 } from './inbound-media-cap';
 import { ConcurrencyLimiter } from '../../common/utils/concurrency-limiter';
+import { OwnSendTracker } from './own-send-tracker';
 
 export interface WhatsAppWebJsConfig {
   sessionId: string;
@@ -214,6 +215,7 @@ export class WhatsAppWebJsAdapter extends EventEmitter implements IWhatsAppEngin
       config: this.config,
       getCallbacks: () => this.callbacks,
       getSelfWid: () => this.client?.info?.wid?._serialized,
+      ownSends: new OwnSendTracker(),
     };
     this.groups = new WwebjsGroups(this.host);
     this.messaging = new WwebjsMessaging(this.host);

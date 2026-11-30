@@ -257,7 +257,41 @@ export class MessageProjector {
         }
       }
 
-      const webhookPayload = finalMessage as unknown as Record<string, unknown>;
+      // Pesan yang diketik di aplikasi WhatsApp (asal `device`): medianya disimpan ke storage seperti
+      // pesan masuk, dan nomor penerima diresolusi dengan resolver yang sama dengan `senderPhone`
+      // pesan masuk agar transformer menghasilkan kunci percakapan yang identik.
+      let mediaUrl: string | undefined;
+      let mediaPath: string | undefined;
+      let recipientPhone: string | null = null;
+      if (finalMessage.sendOrigin === 'device') {
+        recipientPhone = await this.lidResolver.resolveSenderPhone(id, rawTo);
+        if (finalMessage.media && finalMessage.media.data && !finalMessage.media.omitted) {
+          try {
+            const uploadResult = await this.mediaStorage.saveMedia({
+              sessionId: id,
+              data: finalMessage.media.data,
+              mimetype: finalMessage.media.mimetype,
+              filename: finalMessage.media.filename,
+            });
+            mediaUrl = uploadResult.url;
+            mediaPath = uploadResult.key;
+          } catch (uploadErr) {
+            this.logger.error(`Failed to store own-send media for message ${finalMessage.id}`, String(uploadErr));
+          }
+        }
+      } else if (finalMessage.sendOrigin === 'unknown') {
+        this.logger.warn('Own-send origin unknown; not forwarded as a WhatsApp-app message', {
+          sessionId: id,
+          messageId: finalMessage.id,
+        });
+      }
+
+      const webhookPayload: Record<string, unknown> = {
+        ...(finalMessage as unknown as Record<string, unknown>),
+        ...(recipientPhone ? { recipientPhone } : {}),
+        ...(mediaUrl ? { mediaUrl } : {}),
+        ...(mediaPath ? { mediaPath } : {}),
+      };
       void this.webhookService.dispatch(id, 'message.sent', webhookPayload);
       this.eventsGateway.emitMessageSent(id, webhookPayload);
     })().catch(err => this.logger.error(`onMessageCreate handler failed for ${id}`, String(err)));
