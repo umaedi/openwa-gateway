@@ -208,7 +208,12 @@ export class MetaWebhookTransformer {
       metaMsg.text = { body: (data.body as string) || '' };
     }
 
-    if (data.quotedMsg || data.contextInfo) {
+    // Kutipan: engine mengisi `quotedMessage` (id serialized pesan yang dibalas).
+    // `quotedMsg`/`contextInfo` dipertahankan untuk payload lama.
+    const quotedMessage = data.quotedMessage as { id?: unknown } | undefined;
+    if (quotedMessage && typeof quotedMessage.id === 'string' && quotedMessage.id) {
+      metaMsg.context = { id: this.toWamid(quotedMessage.id) };
+    } else if (data.quotedMsg || data.contextInfo) {
       const q = (data.quotedMsg || data.contextInfo) as Record<string, unknown>;
       const qId = (q.id || q.stanzaId) as string | undefined;
       if (qId) {

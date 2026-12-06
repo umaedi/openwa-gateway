@@ -42,4 +42,17 @@ describe('MetaWebhookTransformer echo aplikasi WhatsApp', () => {
     expect(change.value.message_echoes).toBeUndefined();
     expect(change.value.statuses![0].status).toBe('sent');
   });
+
+  it('kutipan pesan masuk dan echo diteruskan sebagai context.id', () => {
+    const inboundQuote = MetaWebhookTransformer.transform('tenant-x', 'message.received', {
+      id: 'false_123@lid_D', from: '123@lid', type: 'text', body: 'iya',
+      quotedMessage: { id: 'true_123@lid_ABC', body: 'jadwal?' },
+    });
+    expect(inboundQuote.entry[0].changes[0].value.messages![0].context).toEqual({ id: 'wamid.true_123@lid_ABC' });
+    const echo = MetaWebhookTransformer.transform('tenant-x', 'message.sent', {
+      id: 'true_123@lid_E', to: '123@lid', sendOrigin: 'device', type: 'text', body: 'Sama-sama',
+      quotedMessage: { id: 'false_123@lid_F', body: 'Terima kasih' },
+    });
+    expect(echo.entry[0].changes[0].value.message_echoes![0].context).toEqual({ id: 'wamid.false_123@lid_F' });
+  });
 });

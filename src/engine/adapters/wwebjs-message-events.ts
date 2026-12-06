@@ -127,6 +127,15 @@ export function registerWwebjsMessageEvents(client: Client, host: WwebjsEngineHo
       // Enrich with the media payload through the same capped path the incoming handler uses —
       // the base builder is sync and carries none, so a phone-sent image would otherwise persist
       // and render as a bare 📎 marker even though the media is downloadable right here.
+      // Kutipan (balas pesan) dari aplikasi WhatsApp, sama seperti pesan masuk.
+      if (msg.hasQuotedMsg && incomingMessage.sendOrigin === 'device') {
+        try {
+          const quoted = await msg.getQuotedMessage();
+          incomingMessage.quotedMessage = { id: quoted.id._serialized, body: quoted.body };
+        } catch (error) {
+          host.logger.warn('Own-send quoted message lookup failed', { msgId: incomingMessage.id, error: String(error) });
+        }
+      }
       // Media hanya diunduh untuk pesan dari perangkat: kiriman API medianya sudah ada di pengirim.
       if (msg.hasMedia && incomingMessage.sendOrigin === 'device') {
         try {
