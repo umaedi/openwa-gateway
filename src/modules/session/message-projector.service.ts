@@ -381,6 +381,12 @@ export class MessageProjector {
 
     const revokedPayload = {
       messageId: message.id,
+      // ID pesan ASLI yang ditarik (whatsapp-web.js: `id` adalah notifikasi penarikan, bukan
+      // pesannya). Kosong bila pesan asli tidak ada di store lokal; konsumen tidak boleh menebak.
+      revokedId: message.revokedId,
+      chatId: message.chatId,
+      // chatId = lawan bicara; pengirim berbeda dari chatId berarti ditarik oleh akun ini.
+      fromMe: message.from !== message.chatId,
       from: message.from,
       to: message.to,
       timestamp: message.timestamp,

@@ -3,6 +3,10 @@ export interface MetaMessage {
   id: string;
   timestamp: string;
   type: 'text' | 'image' | 'video' | 'audio' | 'document' | 'location' | 'contacts' | 'interactive' | string;
+  /** Hapus untuk semua orang (format Meta). */
+  revoke?: { original_message_id: string };
+  /** Edit pesan (format Meta): isi baru di `message`. */
+  edit?: { original_message_id: string; message: Record<string, unknown> };
   text?: {
     body: string;
   };
@@ -307,6 +311,48 @@ export class MetaWebhookTransformer {
       this.applyContent(echo, data, wamid, type);
       entryChangesValue.message_echoes = [echo];
       field = 'smb_message_echoes';
+    } else if (event === 'message.revoked' || event === 'message.edited') {
+      // Hapus untuk semua orang / edit: format Meta `type: "revoke" | "edit"` dengan
+      // `original_message_id`. Dari lawan bicara → `messages[]`; dari akun ini (HP atau API)
+      // → `message_echoes[]`, sama dengan WA Official (coexistence). Grup diabaikan. Tanpa ID
+      // pesan asli tidak ada yang diteruskan (tidak menebak pesan mana yang berubah).
+      const isRevoke = event === 'message.revoked';
+      const chatJid = (data.chatId as string) || '';
+      const originalRaw = (isRevoke ? data.revokedId : data.messageId) as string | undefined;
+      const isGroup = data.isGroup === true || chatJid.endsWith('@g.us');
+      if (originalRaw && chatJid && !isGroup) {
+        const originalId = this.toWamid(originalRaw);
+        const timestamp = this.toEpochSeconds(data.timestamp as string | number);
+        const counterpart = this.cleanWaId(chatJid);
+        const changeMsg: MetaMessage = {
+          from: data.fromMe === true ? this.cleanWaId((data.from as string) || '') : counterpart,
+          id: isRevoke
+            ? this.toWamid((data.messageId as string) || `revoke_${originalRaw}_${timestamp}`)
+            : this.toWamid(`edit_${originalRaw}_${timestamp}`),
+          timestamp,
+          type: isRevoke ? 'revoke' : 'edit',
+        };
+        if (isRevoke) {
+          changeMsg.revoke = { original_message_id: originalId };
+        } else {
+          const body = typeof data.body === 'string' ? data.body : '';
+          const mediaType = typeof data.type === 'string' ? data.type : '';
+          changeMsg.edit = {
+            original_message_id: originalId,
+            message:
+              data.hasMedia === true && mediaType
+                ? { type: mediaType, [mediaType]: { caption: body } }
+                : { type: 'text', text: { body } },
+          };
+        }
+        if (data.fromMe === true) {
+          entryChangesValue.message_echoes = [{ ...changeMsg, to: counterpart }];
+          field = 'smb_message_echoes';
+        } else {
+          // Sengaja tanpa `contacts`: perubahan pesan tidak boleh menimpa nama kontak.
+          entryChangesValue.messages = [{ ...changeMsg, external_id: chatJid, from_jid: chatJid } as MetaMessage];
+        }
+      }
     } else if (event === 'message.ack' || event === 'message.sent' || event === 'message.failed') {
       const rawId = (data.messageId as string) || (data.id as string) || (data.waMessageId as string) || '';
       const wamid = this.toWamid(rawId);
